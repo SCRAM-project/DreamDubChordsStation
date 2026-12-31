@@ -192,6 +192,7 @@ for (int i = 0; i < 28; ++i) generator.mutateStep(std::rand() % DubChordGenerato
 }
 void DreamDubChordsProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
 juce::ScopedNoDenormals noDenormals;
+    if (!engineActive.load(std::memory_order_acquire)) { buffer.clear(); return; }
 buffer.clear();
 int playMode = int(*apvts.getRawParameterValue("playMode"));
 int rateIdx = int(*apvts.getRawParameterValue("chordRate"));

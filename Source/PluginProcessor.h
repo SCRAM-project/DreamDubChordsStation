@@ -6,7 +6,7 @@
 class DreamDubChordsProcessor : public juce::AudioProcessor {
 public:
     DreamDubChordsProcessor();
-    ~DreamDubChordsProcessor() override { engineActive.store(false); suspendProcessing(true); }
+    ~DreamDubChordsProcessor() override { engineActive.store(false, std::memory_order_release); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override { engineActive.store(false); synth.resetVoices(); }
