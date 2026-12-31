@@ -1,0 +1,9 @@
+build/
+build-*/
+releases/linux-x86_64/
+releases/win64/
+releases/*.zip
+port-mac-ppc/*.vst/
+*.tar.gz
+!releases/DreamDubChordsStation_Linux_x86_64_v11.tar.gz
+.DS_Store
