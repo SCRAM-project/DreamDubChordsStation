@@ -1,6 +1,9 @@
 # Dream Dub Chords Station v11.0
 **by sCRAM pROJECT**
 
+![Dream Dub Chords Station v11.0](docs/screenshot.png)
+
+
 > **Polyphonic Dub Techno Chord Synthesizer, Algorithmic Groove Generator & Multi-Out Analog Dub Station**  
 > **Полифонический даб-техно синтезатор аккордов, алгоритмический генератор грувов и многоканальная аналоговая даб-станция**
 
