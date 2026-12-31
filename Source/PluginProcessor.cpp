@@ -268,7 +268,9 @@ int slide = std::clamp(int(64.0f + st.filterMod * 45.0f), 0, 127);
 midiMessages.addEvent(juce::MidiMessage::controllerEvent(ch, 74, slide), safeOff);
 midiMessages.addEvent(juce::MidiMessage::channelPressureChange(ch, int(fVel * 115.0f)), safeOff);
 }
-midiMessages.addEvent(juce::MidiMessage::noteOn(ch, outNotes[size_t(v)], uint8_t(fVel * 127.0f)), safeOff);
+float vJit = ((float(std::rand()) / float(RAND_MAX)) * 2.0f - 1.0f) * velRndAmt * 0.35f;
+float voiceVel = std::clamp(fVel + vJit, 0.16f, 1.0f);
+midiMessages.addEvent(juce::MidiMessage::noteOn(ch, outNotes[size_t(v)], uint8_t(voiceVel * 127.0f)), safeOff);
 heldOutNotes[size_t(v)] = outNotes[size_t(v)];
 }
 outNoteTimer = int(currentSampleRate * 0.22);

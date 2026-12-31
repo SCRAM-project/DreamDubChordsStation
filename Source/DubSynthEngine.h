@@ -116,9 +116,12 @@ public:
         for (size_t i = 0; i < 4; ++i) {
             voices[i].active = true;
             int noteToPlay = (wtMode == 0) ? (nordRoot + kNordOffsets[i])
-                           : ((wtMode == 1) ? (shipRoot + kNordOffsets[i]) : ((wtMode == 2) ? (nordRoot + kNordOffsets[i]) : midiNotes[i]));
+                           : ((wtMode == 1) ? (shipRoot + kNordOffsets[i])
+                           : ((wtMode == 2 || wtMode == 3) ? (nordRoot + kNordOffsets[i])
+                           : ((wtMode == 4) ? (nordRoot + kPhase4Offsets[i]) : midiNotes[i])));
             voices[i].freq = 440.0f * std::pow(2.0f, (noteToPlay - 69) / 12.0f);
-            voices[i].ampEnv = std::clamp(velocity * grooveBoost, 0.35f, 1.0f);
+            float voiceJitter = 1.0f + (dist01(rng) - 0.5f) * 0.42f;
+            voices[i].ampEnv = std::clamp(velocity * grooveBoost * voiceJitter, 0.24f, 1.0f);
             voices[i].filtEnv = 1.0f;
             voices[i].stepFiltOffset = stepFilterMod + (isOffBeat ? 0.25f : -0.15f);
             voices[i].wtIndex1 = chosenWt;
