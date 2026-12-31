@@ -60,3 +60,8 @@ if(MINGW)
         endif()
     endforeach()
 endif()
+
+if(UNIX AND NOT APPLE)
+    target_link_options(DreamDubChordsStation_CLAP PRIVATE "-Wl,-z,nodelete")
+    target_link_options(DreamDubChordsStation_VST3 PRIVATE "-Wl,-z,nodelete")
+endif()
