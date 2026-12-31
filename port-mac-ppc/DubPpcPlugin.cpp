@@ -162,12 +162,12 @@ public:
                           + 0.26f * valueNoise(nx * 8.0f,  ny * 6.0f,  8, 6)
                           + 0.14f * valueNoise(nx * 16.0f, ny * 12.0f, 16, 12)
                           + 0.08f * valueNoise(nx * 32.0f, ny * 24.0f, 32, 24);
-                float smoke = std::max(0.0f, (fbm - 0.36f) * 1.85f) * (0.3f + 0.7f * vFade);
+                float smoke = std::max(0.0f, (fbm - 0.26f) * 2.15f) * (0.45f + 0.55f * vFade);
                 smoke = smoke * smoke * (3.0f - 2.0f * smoke);
-                uint32_t al = uint32_t(std::min(145.0f, smoke * 145.0f));
-                uint32_t r  = uint32_t(std::min(232.0f, smoke * 232.0f));
-                uint32_t g  = uint32_t(std::min(238.0f, smoke * 238.0f));
-                uint32_t bl = uint32_t(std::min(234.0f, smoke * 234.0f));
+                uint32_t al = uint32_t(std::min(210.0f, smoke * 210.0f));
+                uint32_t r  = uint32_t(std::min(235.0f, smoke * 235.0f));
+                uint32_t g  = uint32_t(std::min(245.0f, smoke * 245.0f));
+                uint32_t bl = uint32_t(std::min(232.0f, smoke * 232.0f));
                 pix[y * fw + x] = (al << 24) | (r << 16) | (g << 8) | bl;
             }
         }
@@ -438,11 +438,22 @@ CGContextFillPath(ctx);
         if (fogImg) {
             CGContextSaveGState(ctx);
             CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
-            float sx = std::fmod(animPhase * 14.0f, float(UI_W));
-            float sy = std::sin(animPhase * 0.35f) * 14.0f;
-            CGContextDrawImage(ctx, CGRectMake(-sx, 52.0f + sy, float(UI_W), float(UI_H) - 52.0f), fogImg);
-            CGContextDrawImage(ctx, CGRectMake(float(UI_W) - sx, 52.0f + sy, float(UI_W), float(UI_H) - 52.0f), fogImg);
+            float sx1 = std::fmod(animPhase * 16.0f, float(UI_W));
+            float sy1 = std::sin(animPhase * 0.35f) * 16.0f;
+            CGContextSetAlpha(ctx, 0.85f);
+            CGContextDrawImage(ctx, CGRectMake(-sx1, 48.0f + sy1, float(UI_W), float(UI_H) - 48.0f), fogImg);
+            CGContextDrawImage(ctx, CGRectMake(float(UI_W) - sx1, 48.0f + sy1, float(UI_W), float(UI_H) - 48.0f), fogImg);
+
+            float sx2 = std::fmod(animPhase * 9.5f, float(UI_W));
+            float sy2 = std::cos(animPhase * 0.25f) * 12.0f;
+            CGContextSetAlpha(ctx, 0.55f);
+            CGContextDrawImage(ctx, CGRectMake(sx2 - float(UI_W), 56.0f + sy2, float(UI_W), float(UI_H) - 56.0f), fogImg);
+            CGContextDrawImage(ctx, CGRectMake(sx2, 56.0f + sy2, float(UI_W), float(UI_H) - 56.0f), fogImg);
             CGContextRestoreGState(ctx);
+        }
+        for (int i = 0; i < 14; ++i) {
+            CGContextSetRGBFillColor(ctx, 0.86f, 0.92f, 0.88f, smoke[i].alpha * 0.75f);
+            fillCirclePoly(ctx, smoke[i].x, smoke[i].y, smoke[i].r, smoke[i].r * 0.72f, 12);
         }
         // 4. Top Header Card (y=6..50)
 drawBox(ctx, 8, 6, UI_W - 16, 44, sk.cardBg, sk.cardBorder, 0.94f, 1.2f);
@@ -459,6 +470,7 @@ drawPillBtn(ctx, 560, 14, 124, 26, skinLbl, sk.boxBg, sk.secTitle1, sk.cardBorde
 drawPillBtn(ctx, 690, 14, 82, 26, "GENERATE", 0xff00873e, 0xffffffff, 0xfffcc419);
 drawPillBtn(ctx, 776, 14, 72, 26, "MUTATE", 0xffc92a2a, 0xffffffff, 0xfffcc419);
 // 5. Bar Selector Row (y=54..74)
+if (engine.currentStep >= 0) selectedBar = (engine.currentStep / 16) % 8;
 char buf[64];
 for (int b = 0; b < 8; ++b) {
 std::snprintf(buf, sizeof(buf), "BAR %d%s", b + 1, engine.barLocked[b] ? "L" : "");
@@ -615,8 +627,8 @@ else { CGContextSetRGBStrokeColor(ctx, 0.99f, 0.77f, 0.10f, 0.18f + (1.0f - dept
 CGContextBeginPath(ctx);
 for (int px = 0; px <= 36; ++px) {
 float t = float(px) / 36.0f;
-float ph = t * 6.283185f * (wIdx == 0 ? 2.0f : 3.0f) + animPhase * 0.45f + depth * 1.4f;
-float smp = std::sin(ph) * 0.65f + std::sin(ph * 2.0f) * 0.25f;
+float cyc = t * (wIdx == 0 ? 2.0f : 3.0f) + animPhase * 0.08f;
+float smp = engine.evalWaveVisual(wtIdx, wIdx, cyc, depth, mVal);
 float xPos = wx + 6.0f + offX + t * (singleW - 26.0f);
 float yPos = wtY + 42.0f + offY - smp * 18.0f;
 if (px == 0) CGContextMoveToPoint(ctx, xPos, yPos); else CGContextAddLineToPoint(ctx, xPos, yPos);
@@ -694,6 +706,14 @@ drawText(ctx, l == 0 ? "1 Bar | 0.35" : (l == 1 ? "2 Bars | 0.45" : "1/4 | 0.30"
             float kw2 = float(UI_W - 16 - 8 * 3) / 9.0f;
             int col = int((x - 8.0f) / (kw2 + 3.0f));
             if (col >= 0 && col < 9) { draggingParam = kRow2Params[col]; dragStartY = y; dragStartVal = engine.params[draggingParam]; return; }
+        }
+        if (y >= 360 && y <= 381 && x >= 14 && x <= 410) {
+            float chW = (408.0f - 12.0f) / 8.0f;
+            int ch = int((x - 14.0f) / chW);
+            if (ch >= 0 && ch < 8) {
+                engine.chMute[ch] = !engine.chMute[ch];
+                return;
+            }
         }
         if (y >= 382 && y <= 530 && x >= 14 && x <= 410) {
             float chW = (408.0f - 12.0f) / 8.0f;

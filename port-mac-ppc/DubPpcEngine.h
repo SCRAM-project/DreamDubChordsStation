@@ -48,6 +48,7 @@ public:
         }
         updateAllEq();
         initDefaults();
+        buildTanhLut();
         buildWavetables();
         loadPreset(0);
     }
@@ -104,8 +105,8 @@ public:
             revPos[i] = 0; revLp[i] = 0.0f;
         }
         updateAllEq();
-        delWrite = 0; chWrite = 0; percEnv = 0.0f; hatEnv = 0.0f;
-        for (int v = 0; v < 4; ++v) voices[v] = Voice();
+        delWrite = 0; chWrite = 0; chordSlot = 0; percEnv = 0.0f; hatEnv = 0.0f;
+        for (int v = 0; v < 8; ++v) voices[v] = Voice();
     }
 
     void toggleBarLock(int bar) {
@@ -287,62 +288,85 @@ public:
             float lfoTri = 1.0f - 4.0f * std::abs(nordLfoPh - 0.5f);
 
             float chordBus = 0.0f, subBus = 0.0f;
-            for (int vIdx = 0; vIdx < 4; ++vIdx) {
+            for (int vIdx = 0; vIdx < 8; ++vIdx) {
                 Voice& v = voices[vIdx];
                 if (!v.active) continue;
-                float dRatio = 1.0f + (detune * 0.0022f) * ((vIdx % 2 == 0) ? 1.0f : -1.0f);
+                int chVoice = vIdx & 3;
+                float dRatio = 1.0f + (detune * 0.0042f) * ((chVoice % 2 == 0) ? 1.0f : -1.0f);
                 v.ph1 += v.freq * invSr; if (v.ph1 >= 1.0f) v.ph1 -= 1.0f;
                 v.ph2 += (v.freq * dRatio) * invSr; if (v.ph2 >= 1.0f) v.ph2 -= 1.0f;
                 v.phSub += (v.freq * 0.5f) * invSr; if (v.phSub >= 1.0f) v.phSub -= 1.0f;
 
+                float mPos = clampf(v.morphStart + morph * 0.75f + (1.0f - v.fltEnv) * 0.45f, 0.0f, 1.0f);
+                float rawMix = (readWt(v.wt1, v.ph1) * (1.0f - mPos * 0.35f) + readWt(v.wt2, v.ph2) * (0.35f + mPos * 0.35f)) * 0.82f;
                 float osc = 0.0f;
                 if (wtBank == 0) {
-                    // Nord G2 Dub LFOChord Scr: 4-voice Saw (+0,+3,+7,+12) with 0.64Hz LFO phase/PWM sweep
+                    // 0: HEAVENCHORD - 4x Analog Saws + 0.64Hz LFO phase sweep
                     float sawA = 2.0f * v.ph1 - 1.0f;
-                    float pwmShift = clampf(v.ph2 + 0.22f * lfoTri * (0.4f + morph), 0.0f, 1.0f);
+                    float pwmShift = v.ph2 + 0.22f * lfoTri * (0.4f + morph);
+                    if (pwmShift >= 1.0f) pwmShift -= 1.0f; else if (pwmShift < 0.0f) pwmShift += 1.0f;
                     float sawB = 2.0f * pwmShift - 1.0f;
-                    osc = (sawA * 0.62f + sawB * 0.38f) * 0.55f;
+                    float nordSaw = (sawA * 0.62f + sawB * 0.38f) * 0.72f;
+                    osc = wtUnlim ? fastTanh(nordSaw * 1.35f) : fastTanh(nordSaw * 1.15f);
+                } else if (wtBank == 1) {
+                    // 1: GIRIU DVASIOS - Deep Ship Horn (-6st, 1st+2nd+3rd harmonics + warm brass)
+                    static const float kShipGain[4] = { 1.35f, 1.15f, 0.62f, 0.70f };
+                    float idxPos = clampf(0.35f + morph * 0.45f + v.fltEnv * 0.35f, 0.0f, 1.0f);
+                    float s1 = readWt(2, v.ph1);
+                    float s2 = readWt(1, v.ph2);
+                    float brass = fastTanh((2.0f * v.ph2 - 1.0f) * 1.35f);
+                    osc = fastTanh(((s1 * 0.65f + s2 * 0.45f) * (1.0f - idxPos * 0.45f) + brass * (0.20f + idxPos * 0.55f)) * kShipGain[chVoice] * 1.45f);
+                } else if (wtBank == 2) {
+                    // 2: BASICNOISE - Berlin Deep Dub Chord (Sub-sine + hollow 3rd harmonic pulse)
+                    float deepW = readWt(2, v.ph1) * 0.75f + readWt(0, v.ph2) * 0.40f;
+                    osc = fastTanh(deepW * (1.25f + morph * 0.45f));
+                } else if (wtBank == 3) {
+                    // 3: DIVE CRAFT - Atmospheric LFO PWM + Warm Overtone
+                    float pw = clampf(0.22f + 0.25f * morph + 0.16f * lfoTri, 0.08f, 0.48f);
+                    float pulse = (v.ph1 < pw ? 0.85f : -0.85f) * 0.55f + readWt(3, v.ph2) * 0.65f;
+                    osc = fastTanh(pulse * 1.35f);
                 } else if (wtBank == 4) {
+                    // 4: SPLNCH TAPE - Phase Modulation 2:1 + Vinyl Tape Saturation
                     static const float kP4PhaseOff[4] = { 0.0f, 0.0f, -0.1416f, 0.05f };
                     float pmDepth = (0.14f + morph * 0.28f) * (0.25f + 0.75f * v.fltEnv);
-                    float modOsc = std::sin(6.2831853f * (v.ph2 * 2.0f + kP4PhaseOff[vIdx]));
+                    float modOsc = readWt(2, v.ph2 * 2.0f + kP4PhaseOff[chVoice] - std::floor(v.ph2 * 2.0f + kP4PhaseOff[chVoice]));
                     float pmPhase = v.ph1 + pmDepth * modOsc;
-                    pmPhase = pmPhase - std::floor(pmPhase);
-                    float p4Saw = (2.0f * pmPhase - 1.0f) * (vIdx == 0 ? 1.15f : 0.88f);
+                    if (pmPhase >= 1.0f) pmPhase -= float(int(pmPhase)); else if (pmPhase < 0.0f) pmPhase += float(int(-pmPhase) + 1);
+                    float p4Saw = (2.0f * pmPhase - 1.0f) * (chVoice == 0 ? 1.15f : 0.88f);
                     osc = fastTanh(p4Saw * 1.45f);
-                } else if (wtBank >= 1 && wtBank <= 3) {
-                    static const float kShipGain[4] = { 1.35f, 1.15f, 0.58f, 0.66f };
-                    float idxPos = clampf(0.45f + morph * 0.45f + v.fltEnv * 0.35f, 0.0f, 1.0f);
-                    float p1 = 6.2831853f * v.ph1;
-                    float hornFund = std::sin(p1) + 0.52f * std::sin(2.0f * p1);
-                    float hornBrass = fastTanh((2.0f * v.ph2 - 1.0f) * 1.45f);
-                    float hornMix = (hornFund * (1.0f - idxPos * 0.55f) + hornBrass * (0.25f + idxPos * 0.65f)) * kShipGain[vIdx];
-                    osc = fastTanh(hornMix * 1.35f);
+                } else if (wtBank == 5) {
+                    // 5: JUNO-106 - Classic Chorus Saw + Warm 2nd Harmonic
+                    float juno = readWt(5, v.ph1) * 0.65f + readWt(5, v.ph2) * 0.50f;
+                    osc = fastTanh(juno * (1.18f + morph * 0.35f));
+                } else if (wtBank == 6) {
+                    // 6: RAW HYBRID - Rich Upper Harmonics (5th & 7th overtones)
+                    float hyb = readWt(6, v.ph1) * 0.60f + (2.0f * v.ph2 - 1.0f) * 0.55f;
+                    osc = fastTanh(hyb * (1.35f + morph * 0.45f));
                 } else {
-                    float mPos = clampf(v.morphStart + morph * 0.75f + (1.0f - v.fltEnv) * 0.40f, 0.0f, 1.0f);
-                    float rawMix = (readWt(v.wt1, v.ph1) * (1.0f - mPos * 0.35f) + readWt(v.wt2, v.ph2) * (0.35f + mPos * 0.35f)) * 0.65f;
-                    osc = fastTanh(rawMix * 1.05f);
+                    // 7: RANDOM DRIFT - Dual Wavetable Morph per hit
+                    osc = fastTanh(rawMix * (1.28f + morph * 0.40f));
                 }
 
-                if ((n & 7) == 0) {
-                    // Velocity-scaled EnvADSR1 (Attack 0.5ms, Decay ~384ms, Sustain 12%, Release 139ms) -> FltNord1 24dB LP
-                    float velScale = 0.45f + 0.75f * v.ampEnv;
-                    float stepMul = 1.0f + v.stepFilt * 0.60f;
+                if ((n & 15) == 0) {
+                    float melBoost = (chVoice == 3) ? 1.10f : 0.96f;
+                    float punch = v.fltEnv * v.fltEnv * v.fltEnv;
+                    float envCurve = (v.fltEnv * 0.65f + punch * 0.65f) * v.ampEnv;
+                    float stepMul = 1.0f + v.stepFilt * 0.65f + 0.22f * v.stepFilt * v.stepFilt;
                     if (stepMul < 0.35f) stepMul = 0.35f;
-                    float p3 = v.fltEnv * v.fltEnv * v.fltEnv; float envCurve = (0.10f + 0.55f * v.fltEnv + 0.55f * p3) * velScale;
-                    float modCut = clampf(baseCut * stepMul + envAmt * envCurve, 55.0f, float(sampleRate) * 0.42f);
-                    v.cachedF = clampf(6.2831853f * modCut * invSr, 0.001f, 0.82f);
+                    float modCut = clampf(baseCut * melBoost * stepMul + envAmt * melBoost * envCurve, 45.0f, float(sampleRate) * 0.42f);
+                    float w = 3.14159265f * modCut * invSr;
+                    v.cachedF = clampf(2.0f * (w - 0.1666667f * w * w * w), 0.001f, 0.85f);
                 }
                 float f = v.cachedF;
-                float fb = (res * 3.65f) * fastTanh(v.lp4);
-                v.lp1 += f * (fastTanh(osc - fb) - fastTanh(v.lp1));
+                float fb = (clampf(res, 0.0f, 0.82f) * 3.45f) * fastTanh(v.lp4);
+                v.lp1 += f * (fastTanh(osc * 1.42f - fb) - fastTanh(v.lp1));
                 v.lp2 += f * (fastTanh(v.lp1) - fastTanh(v.lp2));
                 v.lp3 += f * (fastTanh(v.lp2) - fastTanh(v.lp3));
                 v.lp4 += f * (fastTanh(v.lp3) - fastTanh(v.lp4));
-                float vSat = (wtBank == 1) ? fastTanh(v.lp4 * 2.15f + 0.18f * v.lp2) : ((wtBank == 2) ? fastTanh(v.lp4 * 1.95f + 0.24f * v.lp2) : ((wtBank == 3) ? fastTanh(v.lp4 * 2.35f + 0.34f * v.lp2) : ((wtBank == 4) ? fastTanh(v.lp4 * 1.85f) : fastTanh(v.lp4 * 1.75f)))); chordBus += vSat * (0.20f + 0.80f * v.ampEnv) * 0.54f;
-                if (vIdx == 0) subBus += std::sin(6.2831853f * v.phSub) * v.ampEnv * 0.62f;
+                chordBus += v.lp4 * v.ampEnv * 0.48f;
+                if (chVoice == 0) subBus += readWt(2, v.phSub) * v.ampEnv * 0.62f;
                 v.ampEnv *= ampDec; v.fltEnv *= fltDec;
-                if (v.ampEnv < 0.0005f) v.active = false;
+                if (v.ampEnv < 0.004f) v.active = false;
             }
 
             float percSig = 0.0f;
@@ -374,12 +398,12 @@ public:
             }
 
             chordHp += 0.016f * (chordBus - chordHp);
-            float s1 = fastTanh((chordBus - chordHp) * 0.85f) * gCh, s2 = subBus * gSub, s5 = percSig * gPerc, s6 = hatSig * gHat;
+            float s1 = fastTanh((chordBus - chordHp) * 1.48f) * gCh, s2 = subBus * gSub, s5 = percSig * gPerc, s6 = hatSig * gHat;
             float cL = s1, cR = s1;
             if (!chorusL.empty()) {
                 chorusL[chWrite] = s1; chorusR[chWrite] = s1;
                 chLfo += 0.42f * invSr; if (chLfo >= 1.0f) chLfo -= 1.0f;
-                float lfo = std::sin(6.2831853f * chLfo);
+                float lfo = (1.0f - 4.0f * std::abs(chLfo - 0.5f));
                 cL = s1 * (1.0f - chorusMix * 0.45f) + readFrac(chorusL, chWrite, (0.007f + 0.003f * lfo) * float(sampleRate)) * chorusMix;
                 cR = s1 * (1.0f - chorusMix * 0.45f) + readFrac(chorusR, chWrite, (0.007f - 0.003f * lfo) * float(sampleRate)) * chorusMix;
                 chWrite = (chWrite + 1) % int(chorusL.size());
@@ -389,7 +413,7 @@ public:
             if (!cDelayL.empty()) {
                 int dSz = int(cDelayL.size());
                 wowPh += 1.5f * invSr; if (wowPh >= 1.0f) wowPh -= 1.0f;
-                float tSmp = clampf((delMs / 1000.0f) * float(sampleRate) + std::sin(6.2831853f * wowPh) * 2.2f, 10.0f, float(dSz - 4));
+                float tSmp = clampf((delMs / 1000.0f) * float(sampleRate) + (1.0f - 4.0f * std::abs(wowPh - 0.5f)) * 2.2f, 10.0f, float(dSz - 4));
                 float cdL = readFrac(cDelayL, delWrite, tSmp), cdR = readFrac(cDelayR, delWrite, tSmp * 1.018f);
                 cFbLpL += 0.25f * (cdL - cFbLpL); cFbLpR += 0.25f * (cdR - cFbLpR);
                 cDelayL[delWrite] = fastTanh(cL + (cFbLpL * 0.75f + cFbLpR * 0.25f) * delFb); cDelayR[delWrite] = fastTanh(cR + (cFbLpR * 0.75f + cFbLpL * 0.25f) * delFb);
@@ -457,18 +481,31 @@ private:
     unsigned int rngState;
     int curProg[8];
     float wavetables[7][WT_SIZE];
-    Voice voices[4];
+    float sinLut[WT_SIZE];
+    float hornFundLut[WT_SIZE];
+    float hornBrassLut[WT_SIZE];
+    inline float fastSin(float ph) const {
+        return sinLut[int(ph * float(WT_SIZE)) & (WT_SIZE - 1)];
+    }
+    Voice voices[8];
+    int chordSlot;
     std::vector<float> cDelayL, cDelayR, pDelayL, pDelayR, chorusL, chorusR;
     std::vector<float> revBuf[4];
     size_t revPos[4];
     float revLp[4];
     float chLfo, nordLfoPh, wowPh, cFbLpL, cFbLpR, pFbLpL, pFbLpR, percEnv, percPh, percFreq, hatEnv, hatHp, hatLp, rainPink, rainLp, vinLp, chordHp;
 
-    static inline float fastTanh(float x) {
-        if (x < -3.0f) return -1.0f;
-        if (x >  3.0f) return  1.0f;
-        float x2 = x * x;
-        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+    float tanhLut[4096];
+    void buildTanhLut() {
+        for (int i = 0; i < 4096; ++i) {
+            float x = (float(i) / 4095.0f) * 8.0f - 4.0f;
+            tanhLut[i] = std::tanh(x);
+        }
+    }
+    inline float fastTanh(float x) const {
+        if (x <= -4.0f) return -1.0f;
+        if (x >=  4.0f) return  1.0f;
+        return tanhLut[int((x + 4.0f) * 511.875f)];
     }
 
     static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -488,8 +525,46 @@ private:
             wavetables[4][i] = fastTanh((warmSaw * 0.95f + tri * 0.35f) * 1.35f);
             wavetables[5][i] = warmSaw * 0.92f + std::sin(2.0f * p) * 0.18f;
             wavetables[6][i] = fastTanh((2.0f * t - 1.0f) * 0.75f + std::sin(5.0f * p) * 0.35f);
+            sinLut[i] = std::sin(p);
+            hornFundLut[i] = std::sin(p) + 0.52f * std::sin(2.0f * p) + 0.28f * std::sin(3.0f * p);
+            hornBrassLut[i] = fastTanh((2.0f * t - 1.0f) * 1.45f + 0.45f * std::sin(5.0f * p));
         }
     }
+public:
+    float evalWaveVisual(int bank, int oscIdx, float t, float layer, float morph) const {
+        t = t - std::floor(t);
+        float p = 6.2831853f * t;
+        int b = (bank >= 7) ? (int(layer * 6.99f) % 7) : std::max(0, std::min(6, bank));
+        float m = clampf(morph + layer * 0.45f, 0.0f, 1.0f);
+        if (oscIdx == 1) { t = t * 1.0f + 0.18f + m * 0.25f; t -= std::floor(t); p = 6.2831853f * t; }
+        switch (b) {
+            case 0: { // HEAVENCHORD: Dual detuned PWM Saws
+                float s1 = 2.0f * t - 1.0f;
+                float t2 = t + 0.28f * m; t2 -= std::floor(t2);
+                return (s1 * 0.65f + (2.0f * t2 - 1.0f) * 0.45f) * 0.85f;
+            }
+            case 1: // GIRIU DVASIOS: Organic Tape Horn (1st + 2nd + 3rd harmonics)
+                return (std::sin(p) * 0.72f + std::sin(2.0f * p) * (0.38f + 0.25f * m) - std::sin(3.0f * p) * 0.22f) * 0.85f;
+            case 2: // BASICNOISE: Hollow Berlin Sub-Notch Wave
+                return (std::sin(p) * 0.82f - std::sin(3.0f * p) * (0.35f + 0.25f * m)) * 0.90f;
+            case 3: { // DIVE CRAFT: PWM Pulse Wave
+                float pw = 0.16f + 0.32f * m;
+                return (t < pw ? 0.85f : -0.85f) * 0.75f + std::sin(p) * 0.25f;
+            }
+            case 4: { // SPLNCH TAPE: Phase Modulation 2:1 Wave
+                float pm = t + (0.14f + 0.26f * m) * std::sin(2.0f * p);
+                pm -= std::floor(pm);
+                return (2.0f * pm - 1.0f) * 0.85f;
+            }
+            case 5: { // JUNO-106: Sub + Chorus Saw
+                float s = 2.0f * t - 1.0f;
+                return (s * 0.65f + (t < 0.5f ? 0.5f : -0.5f) * (0.35f + 0.3f * m)) * 0.85f;
+            }
+            default: // RAW HYBRID: Multi-peak 5th & 7th Harmonic Comb
+                return ((2.0f * t - 1.0f) * 0.55f + std::sin(5.0f * p) * (0.28f + 0.2f * m) + std::sin(7.0f * p) * 0.22f) * 0.85f;
+        }
+    }
+private:
     float readWt(int idx, float ph) const {
         int w = std::max(0, std::min(6, idx)); float pos = ph * float(WT_SIZE);
         int i0 = int(pos) % WT_SIZE, i1 = (i0 + 1) % WT_SIZE; float fr = pos - std::floor(pos);
@@ -504,9 +579,9 @@ private:
     void fireStep(int stIdx, int rootMidi, int transpose, int wtBank) {
         const PpcDubStep& st = steps[stIdx];
         if (st.active) {
-            int outNotes[4], off = (rootMidi - 36) + transpose + ((wtBank == 1) ? -6 : 0);
-            for (int i = 0; i < 4; ++i) outNotes[i] = std::max(36, std::min(72, st.notes[i] + off));
-            triggerChord(outNotes, st.velocity, st.filterMod, wtBank);
+            int outNotes[4], off = (rootMidi - 36) + transpose;
+            for (int i = 0; i < 4; ++i) outNotes[i] = std::max(12, std::min(62, st.notes[i] + off));
+            triggerChord(outNotes, st.velocity, st.filterMod, wtBank, stIdx);
         }
         if (st.percType > 0) {
             percEnv = st.velocity; percPh = 0.0f;
@@ -515,15 +590,31 @@ private:
         }
         if (st.hatType > 0) hatEnv = st.velocity * 0.85f;
     }
-    void triggerChord(const int notes[4], float vel, float filtMod, int wtBank) {
-        int w1 = (wtBank >= 7) ? randRange(0, 6) : std::max(0, std::min(6, wtBank)), w2 = (w1 == 0) ? 0 : ((w1 + 2) % 7);
+    void triggerChord(const int notes[4], float vel, float filtMod, int wtBank, int stepIdx = 0) {
+        int w1 = (wtBank >= 7) ? randRange(0, 6) : std::max(0, std::min(6, wtBank));
+        int w2 = (w1 + 2) % 7;
+        bool isOffBeat = ((stepIdx % 4) == 2) || ((stepIdx % 4) == 3);
+        float grooveBoost = isOffBeat ? 1.16f : 0.86f;
+        static const int kNordOff[4] = { -12, 0, 3, 7 };
+        static const int kP4Off[4]   = { -12, 0, 3, 7 };
+        int nordRoot = std::max(16, std::min(60, notes[0]));
+        int shipRoot = std::max(14, std::min(56, notes[0] - 6));
+        int baseSlot = chordSlot * 4;
+        chordSlot = (chordSlot + 1) & 1;
         for (int i = 0; i < 4; ++i) {
-            voices[i].active = true; static const int kP4Off[4] = { -12, 0, 3, 7 };
-            int nUse = (wtBank == 4) ? std::max(32, std::min(72, notes[0] + kP4Off[i])) : notes[i];
-            voices[i].freq = 440.0f * std::pow(2.0f, float(nUse - 69) / 12.0f);
-            voices[i].ampEnv = clampf(vel, 0.35f, 1.0f); voices[i].fltEnv = 1.0f; voices[i].stepFilt = filtMod;
-            voices[i].wt1 = w1; voices[i].wt2 = w2; voices[i].morphStart = rand01() * 0.45f;
-            voices[i].ph1 = rand01() * 0.25f; voices[i].ph2 = rand01() * 0.25f;
+            int vi = baseSlot + i;
+            voices[vi].active = true;
+            int nUse = (wtBank == 0) ? (nordRoot + kNordOff[i])
+                     : ((wtBank == 1) ? (shipRoot + kNordOff[i])
+                     : ((wtBank == 2 || wtBank == 3) ? (nordRoot + kNordOff[i])
+                     : ((wtBank == 4) ? (nordRoot + kP4Off[i]) : notes[i])));
+            voices[vi].freq = 440.0f * std::pow(2.0f, float(nUse - 69) / 12.0f);
+            float voiceJitter = 1.0f + (rand01() - 0.5f) * 0.42f;
+            voices[vi].ampEnv = clampf(vel * grooveBoost * voiceJitter, 0.24f, 1.0f);
+            voices[vi].fltEnv = 1.0f;
+            voices[vi].stepFilt = filtMod + (isOffBeat ? 0.25f : -0.15f);
+            voices[vi].wt1 = w1; voices[vi].wt2 = w2; voices[vi].morphStart = rand01() * 0.55f;
+            voices[vi].ph1 = rand01() * 0.25f; voices[vi].ph2 = rand01() * 0.25f;
         }
     }
     int getLastActiveTopNote(int bar, int fallback) const {
@@ -536,16 +627,40 @@ private:
         return oct * 12 + (scaleType == 1 ? dor[d] : aeo[d]);
     }
     int buildVoiceLedChord(PpcDubStep& s, int melDeg, int prevTop) {
-        (void)melDeg; (void)prevTop;
         int scaleType = (params[kParamScale] > 0.5f) ? 1 : 0;
-        int root = 45 + getScaleSemitone(s.degree, scaleType);
-        while (root < 43) root += 12;
-        while (root > 55) root -= 12;
-        s.notes[0] = root;
-        s.notes[1] = root + 3;
-        s.notes[2] = root + 7;
-        s.notes[3] = root + 12;
-        return s.notes[3];
+        int baseRoot = 36;
+        int d = s.degree;
+        int bass = baseRoot + getScaleSemitone(d, scaleType);
+        while (bass < 31) bass += 12;
+        while (bass > 44) bass -= 12;
+
+        int rawTop = baseRoot + 12 + getScaleSemitone(melDeg, scaleType);
+        int bestTop = rawTop, bestDist = 999;
+        for (int octShift = -24; octShift <= 24; octShift += 12) {
+            int cand = rawTop + octShift;
+            if (cand >= 46 && cand <= 58) {
+                int dist = std::abs(cand - prevTop);
+                if (dist < bestDist) { bestDist = dist; bestTop = cand; }
+            }
+        }
+        int topNote = std::max(46, std::min(58, bestTop));
+        int mid1 = baseRoot + 12 + getScaleSemitone(d + 2, scaleType);
+        int mid2 = baseRoot + 12 + getScaleSemitone(d + 4, scaleType);
+        if (s.chordType == 1) mid2 = baseRoot + 12 + getScaleSemitone(d + 6, scaleType);
+        if (s.chordType == 2) mid1 = baseRoot + 12 + getScaleSemitone(d + 3, scaleType);
+
+        while (mid1 >= topNote - 2) mid1 -= 12;
+        while (mid1 < bass + 5)    mid1 += 12;
+        while (mid2 >= topNote - 2) mid2 -= 12;
+        while (mid2 < bass + 7)    mid2 += 12;
+        if (std::abs(mid2 - mid1) <= 1) mid2 = topNote - 5;
+        if (mid1 > mid2) std::swap(mid1, mid2);
+
+        s.notes[0] = bass;
+        s.notes[1] = mid1;
+        s.notes[2] = mid2;
+        s.notes[3] = topNote;
+        return topNote;
     }
     int generateBarAlgo(int bar, int harmDeg, int startTop) {
         int scaleType = (params[kParamScale] > 0.5f) ? 1 : 0, vMode = int(params[kParamVoicing] * 3.99f);
